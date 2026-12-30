@@ -532,7 +532,17 @@ async function publicar(){
     if(!put.ok) throw new Error('GitHub respondió '+put.status);
     avisar(msgCarga+' ✔ Publicado: el link se actualiza para todos en 1 a 2 minutos.','ok');
   }catch(err){ console.error('[ACIS publicar] paso: '+paso, err);
-    avisar(msgCarga+' ✖ No se pudo publicar en el link. Falló al '+paso+': '+(err instanceof TypeError?'GitHub no respondió (la red o un bloqueo de seguridad cortó la conexión)':'')+' ['+(err&&err.message?err.message:'error')+']. Usa "Publicar en el link" para reintentar.','err'); }
+    let causa='['+(err&&err.message?err.message:'error')+']';
+    if(err instanceof TypeError){
+      avisar(msgCarga+' Revisando la conexión con GitHub…','');
+      const base='https://api.github.com/repos/'+GH.owner+'/'+GH.repo+'/git/trees/'+GH.branch;
+      const prueba=async(h)=>{ try{ const r=await fetch(base+'?d='+Date.now(),{headers:h,cache:'no-store'}); return r.status; }catch(e){ return 0; } };
+      const a=await prueba({}), b=await prueba({'Authorization':'Bearer prueba','Accept':'application/vnd.github+json'});
+      causa=!a?'Diagnóstico A: este computador o esta red no dejan llegar a api.github.com (bloqueo de la red de la empresa, antivirus o una extensión). Publica desde otro computador o red, por ejemplo desde el navegador donde usas Claude.'
+        :!b?'Diagnóstico B: la red deja leer GitHub pero bloquea las solicitudes con token. Publica desde otro computador o red.'
+        :'Diagnóstico C: GitHub responde desde aquí, pero la conexión se corta al usar tu token al '+paso+' '+causa+'. Reintenta; si sigue igual, publica desde otro navegador.';
+    }
+    avisar(msgCarga+' ✖ No se pudo publicar en el link. '+causa+' Usa "Publicar en el link" para reintentar.','err'); }
   publicando=false;
 }
 function avisar(txt, tipo){ const el=$('carga-msg'); el.textContent=txt; el.className='carga '+(tipo||''); el.hidden=!txt; }
