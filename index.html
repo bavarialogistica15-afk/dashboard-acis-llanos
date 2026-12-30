@@ -23,6 +23,11 @@ body{margin:0;background:var(--page);color:var(--ink);font-family:"Segoe UI",sys
 .btn.up:hover{background:#e9eef6}
 .carga{margin:10px 0 0;padding:8px 12px;border-radius:8px;font-size:13px;background:rgba(255,255,255,.12);color:#fff}
 .carga.ok{background:rgba(46,158,107,.28)}
+.carga.warn{background:rgba(226,162,12,.32)}
+.mbox.wide{max-width:440px}
+.mbox input.tok{font-size:14px;letter-spacing:0;text-align:left}
+.mnote{margin:0;font-size:12px;color:var(--muted)}
+.lnk{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
 .carga.err{background:rgba(214,69,69,.38)}
 .modal{position:fixed;inset:0;background:rgba(14,42,82,.55);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px}
 .modal[hidden]{display:none}
@@ -97,6 +102,7 @@ footer{padding:0 32px 24px;font-size:11.5px;color:var(--muted)}
     <div class="hact">
       <input type="file" id="archivo" accept=".xlsx" hidden>
       <button type="button" class="btn up" id="cargar" title="Reemplaza los datos del tablero con un Excel nuevo de ACIS">⬆ Cargar Excel</button>
+      <button type="button" class="btn" id="publicar" title="Publica estos datos en el link para que todos los vean" hidden>🌐 Publicar en el link</button>
       <button type="button" class="btn" id="guardar" title="Descarga este tablero con los datos que cargaste" hidden>💾 Guardar HTML actualizado</button>
     </div>
   </div>
@@ -165,8 +171,18 @@ footer{padding:0 32px 24px;font-size:11.5px;color:var(--muted)}
     </table></div>
   </section>
 </main>
-<footer id="pie"></footer>
+<footer><span id="pie"></span> <button type="button" class="lnk" id="quitar-token" hidden>· Quitar el token de este navegador</button></footer>
 <div class="tip" id="tip" hidden></div>
+<div class="modal" id="token-modal" hidden>
+  <form class="mbox wide" id="token-form" autocomplete="off">
+    <h3>Publicar en el link</h3>
+    <label for="token">Para que todos vean estos datos en el link, pega el token de GitHub del tablero. Se pide una sola vez y queda guardado solo en este navegador.</label>
+    <input type="password" id="token" class="tok" autocomplete="off" spellcheck="false" placeholder="github_pat_…" aria-describedby="token-err">
+    <p class="merr" id="token-err" role="alert" hidden></p>
+    <p class="mnote">Si no administras este tablero, pulsa Cancelar: los datos quedan cargados solo en tu navegador.</p>
+    <div class="mact"><button type="button" class="mb sec" id="token-cancel">Cancelar</button><button type="submit" class="mb">Publicar</button></div>
+  </form>
+</div>
 <div class="modal" id="clave-modal" hidden>
   <form class="mbox" id="clave-form" autocomplete="off">
     <h3>Cargar Excel</h3>
@@ -485,6 +501,35 @@ function procesar(crudo){
   return {rows:out, sinFecha};
 }
 
+/* ---- Publicar los datos en el link (GitHub) para que todos vean la actualización ---- */
+const GH={owner:'bavarialogistica15-afk',repo:'dashboard-acis-llanos',branch:'main',path:'data.json'};
+const TOK_KEY='acis_gh_token';
+let msgCarga='', publicando=false;
+const leerTok=()=>{ try{ return localStorage.getItem(TOK_KEY)||''; }catch(e){ return ''; } };
+const guardarTok=(v)=>{ try{ v?localStorage.setItem(TOK_KEY,v):localStorage.removeItem(TOK_KEY); }catch(e){} pintarTok(); };
+function pintarTok(){ $('quitar-token').hidden=!leerTok(); }
+function b64utf8(s){ const u=new TextEncoder().encode(s); let o=''; for(let i=0;i<u.length;i+=0x8000) o+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000)); return btoa(o); }
+function pedirToken(msg){ $('token-err').textContent=msg||''; $('token-err').hidden=!msg; $('token').value=''; $('token-modal').hidden=false; $('token').focus(); }
+function cerrarToken(){ $('token-modal').hidden=true; $('token').value=''; }
+async function publicar(){
+  if(publicando) return;
+  const tok=leerTok();
+  if(!tok){ avisar(msgCarga+' Falta publicarlo: por ahora solo tú ves estos datos.','warn'); pedirToken(''); return; }
+  publicando=true; avisar(msgCarga+' Publicando en el link…','');
+  try{
+    const base='https://api.github.com/repos/'+GH.owner+'/'+GH.repo, H={'Authorization':'Bearer '+tok,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+    const tr=await fetch(base+'/git/trees/'+GH.branch+'?t='+Date.now(),{headers:H,cache:'no-store'});
+    if(tr.status===401||tr.status===403||tr.status===404){ guardarTok(''); publicando=false; avisar(msgCarga+' Falta publicarlo: por ahora solo tú ves estos datos.','warn'); pedirToken('El token no es válido, venció o no tiene permiso sobre el repositorio. Ingresa uno nuevo.'); return; }
+    if(!tr.ok) throw new Error('GitHub respondió '+tr.status);
+    const ent=((await tr.json()).tree||[]).find(e=>e.path===GH.path);
+    const body={message:'Actualiza datos: '+META.fuente+' ('+DATA.length+' reportes)',content:b64utf8(JSON.stringify(META)),branch:GH.branch}; if(ent) body.sha=ent.sha;
+    const put=await fetch(base+'/contents/'+GH.path,{method:'PUT',headers:Object.assign({'Content-Type':'application/json'},H),body:JSON.stringify(body)});
+    if(put.status===401||put.status===403||put.status===404){ guardarTok(''); publicando=false; avisar(msgCarga+' Falta publicarlo: por ahora solo tú ves estos datos.','warn'); pedirToken('El token no tiene permiso de escritura (Contents: Read and write) sobre el repositorio. Ingresa uno nuevo.'); return; }
+    if(!put.ok) throw new Error('GitHub respondió '+put.status);
+    avisar(msgCarga+' ✔ Publicado: el link se actualiza para todos en 1 a 2 minutos.','ok');
+  }catch(err){ avisar(msgCarga+' ✖ No se pudo publicar en el link ('+(err instanceof TypeError?'sin conexión con GitHub':(err&&err.message?err.message:'error'))+'). Revisa tu internet y usa "Publicar en el link".','err'); }
+  publicando=false;
+}
 function avisar(txt, tipo){ const el=$('carga-msg'); el.textContent=txt; el.className='carga '+(tipo||''); el.hidden=!txt; }
 function hoyTxt(){ const h=new Date(); return h.getDate()+' '+MES_C[h.getMonth()]+' '+h.getFullYear(); }
 const CLAVE_CARGA='123';
@@ -492,7 +537,7 @@ function cerrarClave(){ $('clave-modal').hidden=true; $('clave').value=''; $('cl
 $('cargar').onclick=()=>{ $('clave-modal').hidden=false; $('clave-err').hidden=true; $('clave').value=''; $('clave').focus(); };
 $('clave-cancel').onclick=cerrarClave;
 $('clave-modal').onclick=(ev)=>{ if(ev.target===$('clave-modal')) cerrarClave(); };
-document.addEventListener('keydown',(ev)=>{ if(ev.key==='Escape'&&!$('clave-modal').hidden) cerrarClave(); });
+document.addEventListener('keydown',(ev)=>{ if(ev.key!=='Escape') return; if(!$('clave-modal').hidden) cerrarClave(); if(!$('token-modal').hidden) cerrarToken(); });
 $('clave-form').onsubmit=(ev)=>{ ev.preventDefault();
   if($('clave').value===CLAVE_CARGA){ cerrarClave(); $('archivo').click(); }
   else { $('clave-err').hidden=false; $('clave').value=''; $('clave').focus(); } };
@@ -505,21 +550,35 @@ $('archivo').onchange=async(ev)=>{
     DATA=res.rows; META={fuente:file.name,generado:'cargado el '+hoyTxt(),rows:DATA};
     Object.keys(st).forEach(k=>st[k]=''); $('f-reportante').value=''; render();
     const nuevos=DATA.filter(r=>!antes.has(r.Folio)).length, fs=DATA.map(r=>r.Fecha).sort();
-    avisar('✔ Se cargó '+file.name+': '+fmt(DATA.length)+' reportes ('+fmt(nuevos)+' nuevos), del '+etFecha(fs[0])+' al '+etFecha(fs[fs.length-1])+'.'
-      +(res.sinFecha.length?' Se omitieron '+res.sinFecha.length+' filas sin fecha válida.':'')+' Para conservar estos datos, usa "Guardar HTML actualizado".','ok');
-    $('guardar').hidden=false;
+    msgCarga='✔ Se cargó '+file.name+': '+fmt(DATA.length)+' reportes ('+fmt(nuevos)+' nuevos), del '+etFecha(fs[0])+' al '+etFecha(fs[fs.length-1])+'.'
+      +(res.sinFecha.length?' Se omitieron '+res.sinFecha.length+' filas sin fecha válida.':'');
+    avisar(msgCarga,'ok');
+    $('guardar').hidden=false; $('publicar').hidden=false;
+    publicar();
   }catch(err){ avisar('✖ '+(err&&err.message?err.message:'No se pudo leer el archivo.'),'err'); }
 };
+$('publicar').onclick=()=>publicar();
+$('token-cancel').onclick=cerrarToken;
+$('token-form').onsubmit=(ev)=>{ ev.preventDefault(); const v=$('token').value.trim(); if(!v){ $('token').focus(); return; } guardarTok(v); cerrarToken(); publicar(); };
+$('quitar-token').onclick=()=>{ guardarTok(''); };
+pintarTok();
 $('guardar').onclick=()=>{
   const clon=document.documentElement.cloneNode(true);
   clon.querySelectorAll('.chart,#tabla,.filters select').forEach(e=>e.replaceChildren());
   clon.querySelector('#acis-data').textContent=JSON.stringify(META).replace(/</g,'\\u003c');
-  const m=clon.querySelector('#carga-msg'); m.textContent=''; m.hidden=true; clon.querySelector('#guardar').hidden=true; clon.querySelector('#tip').hidden=true; clon.querySelector('#clave-modal').hidden=true;
+  const m=clon.querySelector('#carga-msg'); m.textContent=''; m.hidden=true; clon.querySelector('#guardar').hidden=true; clon.querySelector('#tip').hidden=true; clon.querySelector('#clave-modal').hidden=true; clon.querySelector('#token-modal').hidden=true; clon.querySelector('#publicar').hidden=true; clon.querySelector('#quitar-token').hidden=true;
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['<!DOCTYPE html>\n'+clon.outerHTML],{type:'text/html;charset=utf-8'}));
   a.download='Dashboard_ACIS_Zona_Llanos.html'; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href); a.remove();},1000);
 };
 
-render();
+async function iniciar(){
+  if(location.protocol==='http:'||location.protocol==='https:'){
+    try{ const r=await fetch(GH.path+'?t='+Date.now(),{cache:'no-store'});
+      if(r.ok){ const m=await r.json(); if(m&&Array.isArray(m.rows)&&m.rows.length){ META=m; DATA=m.rows; } } }catch(e){}
+  }
+  render();
+}
+iniciar();
 </script>
 </body>
 </html>
