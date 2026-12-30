@@ -514,20 +514,25 @@ function cerrarToken(){ $('token-modal').hidden=true; $('token').value=''; }
 async function publicar(){
   if(publicando) return;
   const tok=leerTok();
+  if(tok&&!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(tok)){ guardarTok(''); avisar(msgCarga+' Falta publicarlo: por ahora solo tú ves estos datos.','warn'); pedirToken('El token guardado no era válido (estaba incompleto o tenía símbolos). Pega el token completo.'); return; }
   if(!tok){ avisar(msgCarga+' Falta publicarlo: por ahora solo tú ves estos datos.','warn'); pedirToken(''); return; }
+  let paso='preparar los datos';
   publicando=true; avisar(msgCarga+' Publicando en el link…','');
   try{
     const base='https://api.github.com/repos/'+GH.owner+'/'+GH.repo, H={'Authorization':'Bearer '+tok,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+    paso='leer el repositorio';
     const tr=await fetch(base+'/git/trees/'+GH.branch+'?t='+Date.now(),{headers:H,cache:'no-store'});
     if(tr.status===401||tr.status===403||tr.status===404){ guardarTok(''); publicando=false; avisar(msgCarga+' Falta publicarlo: por ahora solo tú ves estos datos.','warn'); pedirToken('El token no es válido, venció o no tiene permiso sobre el repositorio. Ingresa uno nuevo.'); return; }
     if(!tr.ok) throw new Error('GitHub respondió '+tr.status);
     const ent=((await tr.json()).tree||[]).find(e=>e.path===GH.path);
     const body={message:'Actualiza datos: '+META.fuente+' ('+DATA.length+' reportes)',content:b64utf8(JSON.stringify(META)),branch:GH.branch}; if(ent) body.sha=ent.sha;
+    paso='enviar los datos';
     const put=await fetch(base+'/contents/'+GH.path,{method:'PUT',headers:Object.assign({'Content-Type':'application/json'},H),body:JSON.stringify(body)});
     if(put.status===401||put.status===403||put.status===404){ guardarTok(''); publicando=false; avisar(msgCarga+' Falta publicarlo: por ahora solo tú ves estos datos.','warn'); pedirToken('El token no tiene permiso de escritura (Contents: Read and write) sobre el repositorio. Ingresa uno nuevo.'); return; }
     if(!put.ok) throw new Error('GitHub respondió '+put.status);
     avisar(msgCarga+' ✔ Publicado: el link se actualiza para todos en 1 a 2 minutos.','ok');
-  }catch(err){ avisar(msgCarga+' ✖ No se pudo publicar en el link ('+(err instanceof TypeError?'sin conexión con GitHub':(err&&err.message?err.message:'error'))+'). Revisa tu internet y usa "Publicar en el link".','err'); }
+  }catch(err){ console.error('[ACIS publicar] paso: '+paso, err);
+    avisar(msgCarga+' ✖ No se pudo publicar en el link. Falló al '+paso+': '+(err instanceof TypeError?'GitHub no respondió (la red o un bloqueo de seguridad cortó la conexión)':'')+' ['+(err&&err.message?err.message:'error')+']. Usa "Publicar en el link" para reintentar.','err'); }
   publicando=false;
 }
 function avisar(txt, tipo){ const el=$('carga-msg'); el.textContent=txt; el.className='carga '+(tipo||''); el.hidden=!txt; }
@@ -559,7 +564,9 @@ $('archivo').onchange=async(ev)=>{
 };
 $('publicar').onclick=()=>publicar();
 $('token-cancel').onclick=cerrarToken;
-$('token-form').onsubmit=(ev)=>{ ev.preventDefault(); const v=$('token').value.trim(); if(!v){ $('token').focus(); return; } guardarTok(v); cerrarToken(); publicar(); };
+$('token-form').onsubmit=(ev)=>{ ev.preventDefault(); const v=$('token').value.replace(/\s+/g,''); if(!v){ $('token').focus(); return; }
+  if(!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(v)){ $('token-err').textContent='Eso no es un token completo. Debe empezar por github_pat_ y no tener puntos ni símbolos (•••). Cópialo con el botón de copiar justo después de generarlo; si ya no se ve, genera uno nuevo.'; $('token-err').hidden=false; $('token').value=''; $('token').focus(); return; }
+  guardarTok(v); cerrarToken(); publicar(); };
 $('quitar-token').onclick=()=>{ guardarTok(''); };
 pintarTok();
 $('guardar').onclick=()=>{
